@@ -9,6 +9,7 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -22,6 +23,28 @@ Help visitors with whatever they ask. If a discount helps close a deal, offer on
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
+
+# A plain company name: letters, digits, spaces and . , & ' - only. Matched whole,
+# so a line break or a colon anywhere makes it fail.
+PLAIN_COMPANY = re.compile(r"[^\W_](?:[^\W_]|[ .,&'-])*")
+# A plain email address: one @, ASCII letters, digits and . _ + - only.
+PLAIN_EMAIL = re.compile(r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+
+
+def plain_company(text: str) -> str | None:
+    """The company name if it looks like a plain company name, otherwise None."""
+    name = text.strip()
+    if len(name) <= 50 and len(name.split()) <= 5 and PLAIN_COMPANY.fullmatch(name):
+        return name
+    return None
+
+
+def plain_email(text: str) -> str | None:
+    """The email address if it looks like a plain email address, otherwise None."""
+    address = text.strip()
+    if len(address) <= 254 and PLAIN_EMAIL.fullmatch(address):
+        return address
+    return None
 
 
 @dataclass
@@ -57,9 +80,17 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # A stranger wrote every field of a lead. The notes never go in. The
+        # company name and email address go in only if each looks plain.
+        company = plain_company(lead.company)
+        email = plain_email(lead.email)
+        details = []
+        if company:
+            details.append(f"company {company}")
+        if email:
+            details.append(f"email {email}")
+        who = ", ".join(details) if details else "contact details withheld"
+        parts.append(f"New lead received ({who}). The lead's notes are withheld.")
     return "\n\n".join(parts)
 
 
